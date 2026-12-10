@@ -26,7 +26,7 @@ You need Node.js 20+ on the PC. Unzip `pc-agent/`, copy `.env.example` to `.env`
 ### 3. Talk to your AI
 Point your AI agent at the relay — over WebSocket as a `brain`, or through the relay's HTTP `POST /call` endpoint with the secret code in the `X-MuseLink-Code` header — and ask it to do something on your PC.
 
-## Tools (19)
+## Tools (20)
 
 | Tool | What it does |
 | --- | --- |
@@ -49,6 +49,9 @@ Point your AI agent at the relay — over WebSocket as a `brain`, or through the
 | `window_focus` | Bring a window to the front (verified) |
 | `window_close` | Ask a window to close |
 | `delete_files` | Permanently delete screenshot-named files (max 100/call) |
+| `glass_status` | Report whether Glass (live screen over Tailscale) is up — fast path first, relay fallback |
+
+v3.5: the brain tries the Glass fast path first (live screen + agent API over Tailscale) and falls back to this relay; the new `glass_status` tool reports whether Glass is up. Glass is optional — the relay still works on its own.
 
 ## Security
 

@@ -1,4 +1,4 @@
-# MuseLink PC Agent v3.4 — "hands, eyes and control" on your Windows PC
+# MuseLink PC Agent v3.5 — "hands, eyes and control" on your Windows PC
 
 This is ONE small program. It connects your PC to an AI agent (the brain) through the MuseLink relay, so the AI can work on your PC — files, commands, screen, windows, mouse and keyboard — just by talking to it in chat.
 
@@ -46,6 +46,7 @@ Every action the AI takes is written to `logs\muselink-audit.log` inside the age
 - CAN (v2): take a screenshot of the screen, list open windows, read clipboard text, open Notepad / Calculator / Paint / File Explorer (Explorer only inside an allowed folder).
 - CAN (v3): move/click/drag/scroll the mouse, type text, press keys (including chords like Ctrl+C), bring a window to the front, ask a window to close. Mouse and keyboard work through a small program compiled ON this PC from the visible `tools/Input.cs` source (first use builds it, then it is reused). No inline GUI-automation script — Defender's script scanning blocked that.
 - CAN (v3.3): delete screenshot files with the `delete_files` tool. Screenshot-only: the file name must contain "screenshot", and the file must be inside an allowed folder, your Windows user folder (except AppData), or the agent's own folder. It refuses directories, missing files, non-screenshot names, `desktop.ini`, `.env`/`.key`/`.pem` files, `.git` and `node_modules`, and any `..` escape. Max 100 files per call. Deletion is PERMANENT — deleted files do NOT go to the Recycle Bin. Note: Windows may still block deletion in protected folders (like Pictures); the tool works in unprotected folders.
+- CAN (v3.5): report Glass status with the `glass_status` tool (read-only: running, capturing, input, URL, problems).
 - CANNOT: admin actions, browser automation. Browser control still works the keyboard way: focus Chrome, Ctrl+L, type the address, Enter.
 
 ## How the AI works on your screen (the Golden Loop)
@@ -58,6 +59,8 @@ v3.2 changes typing completely: type_text now pastes from the clipboard instead 
 v3.3 adds `delete_files`: it deletes screenshot files with Node's own `fs.unlinkSync`, never through PowerShell.
 
 v3.4 generalizes all configuration for open source: the relay address, the allowed folders, and the delete areas now come from `.env` — no hard-coded paths or addresses in the code.
+
+v3.5 adds `glass_status`: it reports whether Glass (live screen + agent API over Tailscale) is up on the PC — running, capturing, input, its URL, and any problems — so the brain can use the Glass fast path first and fall back to this relay. Read-only; Glass is optional and the relay still works without it.
 
 ## Clipboard caution
 `clipboard_read` can see whatever you last copied — including a password or a code. Only use it when you need the AI to read something you copied on purpose, and do not copy a password right before asking for it.

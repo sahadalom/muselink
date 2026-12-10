@@ -1,4 +1,4 @@
-// MuseLink PC Agent v3.4 — the "hands" on the Windows PC.
+// MuseLink PC Agent v3.5 — the "hands" on the Windows PC.
 // One program. Outbound WebSocket only. No inbound ports, no second app.
 // It connects to the MuseLink relay, authenticates with the secret code,
 // and executes MCP-shaped JSON-RPC tool calls from Muse (the brain).
@@ -8,6 +8,9 @@
 // delete_files (screenshot-only, deleted by Node itself — Defender's
 // Controlled Folder Access blocks PowerShell deletes in protected
 // folders like Pictures, but node.exe can be allow-listed once).
+// v3.5 adds glass_status: reports whether Glass (live screen + agent API
+// over Tailscale) is up, so the brain can use the Glass fast path first
+// and fall back to this relay. Read-only; no behaviour change.
 //
 // Safety: file tools only work inside ALLOWED_ROOTS. run_command has a
 // hard blocklist. open_app only opens allowlisted apps. Clipboard text is
@@ -187,7 +190,7 @@ function blockedCommand(command: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Tools (v1 files+shell, v2 eyes, v3 hands, v3.3 delete_files)
+// Tools (v1 files+shell, v2 eyes, v3 hands, v3.3 delete_files, v3.5 glass_status)
 // ---------------------------------------------------------------------------
 
 type ToolResult = Record<string, unknown>;
@@ -919,6 +922,102 @@ function toolDeleteFiles(args: Record<string, unknown>): ToolResult {
   };
 }
 
+// ---------------------------------------------------------------------------
+// v3.5 — Glass fast path: report whether Glass (live screen + agent API) is
+// up on this PC, so the brain can pick the fast path (Glass over Tailscale)
+// or fall back to this relay. Read-only: runs `glass status --json` and
+// returns a small summary. Glass missing / not running is a normal answer,
+// not an error — the relay fallback still works.
+// ---------------------------------------------------------------------------
+
+async function toolGlassStatus(): Promise<ToolResult> {
+  // `glass` is usually NOT on PATH (the installer puts it under
+  // %LOCALAPPDATA%\Programs\Glass\bin). Try PATH first, then that folder.
+  const candidates: string[] = ['glass'];
+  if (IS_WIN) {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    candidates.push(path.join(localAppData, 'Programs', 'Glass', 'bin', 'glass.exe'));
+  }
+  let out: { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean } | null = null;
+  for (const program of candidates) {
+    const attempt = await spawnCapture(program, ['status', '--json'], process.cwd(), 15000);
+    if (attempt.exitCode === 0) {
+      out = attempt;
+      break;
+    }
+    // exitCode null means the program never started (not found) — try the
+    // next candidate. Any other code means Glass ran and failed: report it.
+    if (attempt.exitCode !== null) {
+      out = attempt;
+      break;
+    }
+  }
+  const notFound = {
+    ok: true,
+    running: false,
+    capturing: false,
+    input: false,
+    remote_ready: false,
+    url: null,
+    version: null,
+    remote_problems: ['Glass is not installed or not on PATH'],
+  };
+  if (!out) return notFound;
+  if (out.exitCode !== 0) {
+    return {
+      ...notFound,
+      remote_problems: [
+        out.timedOut
+          ? 'glass status timed out'
+          : `glass status failed (exit ${out.exitCode}): ${(out.stderr || '').trim().slice(0, 200) || 'no error text'}`,
+      ],
+    };
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(out.stdout) as Record<string, unknown>;
+  } catch {
+    return { ...notFound, remote_problems: ['glass status returned output that is not JSON'] };
+  }
+  // Real shape (Glass 0.22.1, verified on the PC):
+  // { running, remote_ready, remote_problems,
+  //   status: { version, pid, screen_recording, accessibility, capturing,
+  //             url, remote, idle } }
+  // There is no separate `input` flag: input works when Windows
+  // accessibility is on, so `input` maps to status.accessibility.
+  // Glass's own `remote_ready` / `remote_problems` describe the public
+  // glassdesk.dev relay (`glass remote`), which stays OFF by design — the
+  // fast path uses the tailnet HTTPS agent API instead, so `remote_ready`
+  // here is computed from running + capturing + input + url. The
+  // "remote access is off" problem is expected and filtered out below.
+  const nested = (parsed.status as Record<string, unknown>) || {};
+  const running = parsed.running === true;
+  const capturing = nested.capturing === true;
+  const input = nested.accessibility === true;
+  const url = typeof nested.url === 'string' && nested.url.length > 0 ? (nested.url as string) : null;
+  const version = typeof nested.version === 'string' ? (nested.version as string) : null;
+  const problems: string[] = [];
+  if (!running) problems.push('Glass is not running');
+  if (!capturing) problems.push('Glass is not capturing the screen');
+  if (!input) problems.push('Glass accessibility/input is not enabled');
+  if (!url) problems.push('Glass has no URL (run glass setup — it needs the Tailscale HTTPS certificate)');
+  const glassProblems = Array.isArray(parsed.remote_problems)
+    ? (parsed.remote_problems as unknown[])
+        .filter((p): p is string => typeof p === 'string')
+        .filter((p) => !p.toLowerCase().includes('remote access is off'))
+    : [];
+  return {
+    ok: true,
+    running,
+    capturing,
+    input,
+    remote_ready: running && capturing && input && url !== null,
+    url,
+    version,
+    remote_problems: [...problems, ...glassProblems],
+  };
+}
+
 const TOOLS = [
   {
     name: 'ping',
@@ -1099,6 +1198,15 @@ const TOOLS = [
       required: ['paths'],
     },
   },
+  {
+    name: 'glass_status',
+    description:
+      'Report whether Glass (live screen + agent API over Tailscale) is up on this PC, so the brain can use the Glass fast path first and fall back to this relay. Read-only: runs `glass status --json` on the PC. Glass missing or not running is a normal answer, not an error. Returns {running, capturing, input, remote_ready, url, version, remote_problems}.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
 ];
 
 async function dispatchTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
@@ -1141,6 +1249,8 @@ async function dispatchTool(name: string, args: Record<string, unknown>): Promis
       return toolWindowClose(args);
     case 'delete_files':
       return toolDeleteFiles(args);
+    case 'glass_status':
+      return toolGlassStatus();
     default:
       throw new Error(`unknown tool: ${name}`);
   }
@@ -1195,7 +1305,7 @@ async function handleMessage(raw: string, send: (text: string) => void): Promise
           rpcResult(id, {
             protocolVersion: '2025-03-26',
             capabilities: { tools: {} },
-            serverInfo: { name: 'muselink-pc-agent', version: '1.3.0' },
+            serverInfo: { name: 'muselink-pc-agent', version: '1.4.0' },
           }),
         ),
       );
@@ -1363,7 +1473,7 @@ if (!MCP_CODE) {
 
 console.log('');
 console.log('==============================================');
-console.log('  MuseLink PC Agent v3.4 — hands, eyes and control on this PC');
+console.log('  MuseLink PC Agent v3.5 — hands, eyes and control on this PC');
 console.log('==============================================');
 console.log(`  Relay:        ${RELAY_URL}`);
 console.log(`  Allowed root: ${ALLOWED_ROOTS.join(' ; ')}`);
