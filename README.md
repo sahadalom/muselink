@@ -4,6 +4,8 @@ MuseLink turns your Windows laptop into an AI agent's second machine. The AI is 
 
 No second app to install on the PC. No Tailscale, no VPN, no port-forwarding. Your PC only talks OUT to a tiny relay server; nobody can call in to your PC.
 
+Built by [Sahad Alam](https://github.com/sahadalom) — also the maker of [PharmExamPro](https://pharmexampro.com), a free PTCB pharmacy technician exam prep site.
+
 ## How it works
 
 ```
